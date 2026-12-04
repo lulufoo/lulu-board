@@ -1,9 +1,9 @@
-/* Composition root. Eval order matches the old leftover concat. */
+/* Composition root. Register page context before starting the drawer. */
 export * from './index.js';
 import './chrome/canvas-view.js';
 import './chrome/confirm.js';
 import './chrome/create-kind-dialog.js';
-import './chrome/chrome-boot.js';
+import { bootChrome } from './chrome/chrome-boot.js';
 import './chrome/source-lines.js';
 import './chrome/shell-drawer.js';
 import './chrome/share-dialog.js';
@@ -33,6 +33,10 @@ configureCurrentDiagramContext(function () {
   };
 });
 window.addEventListener('hashchange', invalidatePageRevision);
+
+// Context registration advances the page revision. Finish it before any render
+// captures that revision, including a Sketch waiting for its sandbox READY.
+await bootChrome();
 
 // Preference is restored synchronously by its module, before registration is considered.
 function webMcpTarget() {

@@ -8,7 +8,8 @@ import * as Protocol from '../../../packages/sandbox-app/src/protocol.js';
 import { openSketchChannel, getSketchChannel, settleSketchPick, failSketchPicks } from '../../../packages/board-app/workspace/src/kinds/sketch-bridge.js';
 
 const root = new URL('../../../', import.meta.url);
-const read = rel => fs.readFileSync(new URL('packages/board-app/workspace/src/kinds/' + rel, root), 'utf8');
+const readSource = rel => fs.readFileSync(new URL('packages/board-app/workspace/src/' + rel, root), 'utf8');
+const read = rel => readSource('kinds/' + rel);
 const diagram = read('diagram.js');
 const sketch = read('sketch.js');
 function productionFunction(source, name) {
@@ -80,6 +81,7 @@ function page(source = 'boxes "Example"\n') {
     MindmapEdit: { render: () => ({ svg: '<svg></svg>' }) },
     DrawerStyleLine, stripDocumentMeta,
     observeDiagramSource() { revision.observe(editor.value); }, getPageRevision() { return revision.get(); },
+    invalidatePageRevision() { return revision.invalidate(); },
     applyDrawerKind() {}, updateDiagramChars() {},
     applyDocumentGround() {}, pinDiagramTitle() {},
     applyTransform() { cameras.push('transform'); }, fitDiagramView() { cameras.push('fit'); },
@@ -192,6 +194,37 @@ function page(source = 'boxes "Example"\n') {
 
 const sketchSource = 'sketch "Example"\ncontent ' + Buffer.from('<div>Example</div>').toString('base64') + '\n';
 {
+  // Run the production chrome/module initialization in evaluation order. Bootstrap
+  // returns with an iframe in the DOM, while the sandbox READY is still in flight.
+  const p = page(sketchSource);
+  let initialRender;
+  Object.assign(p.context, {
+    bootstrapDiagram() { initialRender = p.render({ restoreView: true }); },
+    diagramPersistMode() { return 'hash'; },
+    loadDrawerUi() { return {}; }, saveDrawerUi() {}, setMode() {}, openDock() {},
+  });
+  const boot = readSource('chrome/chrome-boot.js');
+  const bootStart = boot.indexOf('function restoreDrawerMode()');
+  const bootEnd = boot.indexOf('\nfunction applyCreateKindPick(', bootStart);
+  assert.ok(bootStart >= 0 && bootEnd > bootStart);
+  const main = readSource('main.js');
+  const initialization = main.slice(main.indexOf('configureCurrentDiagramContext(function')).split('\n// Preference')[0];
+  vm.runInContext([
+    'var readContext = null;',
+    productionFunction(readSource('state/current-diagram.js'), 'configureCurrentDiagramContext'),
+  ].join('\n'), p.context);
+  await vm.runInContext('(async function () {\n' + boot.slice(bootStart, bootEnd) + '\n' + initialization + '\n})()', p.context);
+  const frame = p.frame();
+  assert.ok(frame, 'bootstrap creates the first Sketch frame');
+  assert.equal(frame.contentWindow.posted.length, 0, 'READY is delayed until module initialization finishes');
+  p.send(frame, Protocol.readyMessage());
+  assert.equal(frame.contentWindow.posted[0]?.type, Protocol.SANDBOX_MSG.RENDER, 'first context registration cannot supersede the initial sandbox handshake');
+  p.send(frame, Protocol.sizeMessage(960, 540, 12));
+  assert.equal((await initialRender).ok, true);
+  assert.equal(frame.parentNode.style.opacity, '1', 'the first Sketch becomes visible without a manual rerender');
+}
+
+{
   const p = page(sketchSource); let settled = false;
   const pending = p.render().then(value => { settled = true; return value; });
   const frame = p.frame();
@@ -243,6 +276,34 @@ const sketchSource = 'sketch "Example"\ncontent ' + Buffer.from('<div>Example</d
   const changed = page(sketchSource); const pending = changed.render();
   changed.change(sketchSource + '# changed\n'); changed.send(changed.frame(), Protocol.sizeMessage(960, 540));
   assert.equal((await pending).superseded, true, 'a stale runner size does not confirm a newer Source');
+}
+
+{
+  for (const change of [
+    p => { p.context.liveDiagramId = 'b_11223344'; },
+    p => p.invalidate(),
+  ]) {
+    const p = page(sketchSource);
+    const pending = p.render();
+    const oldFrame = p.frame();
+    change(p);
+    p.send(oldFrame, Protocol.readyMessage());
+    p.send(oldFrame, Protocol.sizeMessage(4000, 3000));
+    assert.equal((await pending).superseded, true, 'a document ID or page revision change still rejects an in-flight iframe');
+    assert.equal(oldFrame.contentWindow.posted.length, 0, 'a stale READY cannot receive the fragment');
+    assert.equal(oldFrame.style.width, undefined, 'a stale SIZE cannot resize the previous frame');
+    assert.notEqual(oldFrame.parentNode.style.opacity, '1', 'a stale iframe cannot become visible');
+    const next = p.render();
+    const currentFrame = p.frame();
+    p.send(oldFrame, Protocol.readyMessage());
+    p.send(oldFrame, Protocol.sizeMessage(4000, 3000));
+    assert.equal(currentFrame.contentWindow.posted.length, 0, 'old iframe messages cannot start the new frame');
+    p.send(currentFrame, Protocol.readyMessage());
+    p.send(currentFrame, Protocol.sizeMessage(960, 540));
+    assert.equal((await next).ok, true, 'the current frame still completes after rejecting old messages');
+    assert.equal(currentFrame.style.width, '960px');
+    assert.equal(currentFrame.parentNode.style.opacity, '1');
+  }
 }
 
 console.log('ok renderer completion, failures, supersession, and Sketch runner lifecycle');
