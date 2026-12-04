@@ -50,7 +50,7 @@ const CANDIDATE = 'boxes "Updated"\nbox A "Two"\n';
 
 // Run the real composition statements, current-page port, cloud setters, and D
 // transaction. Only native registry, DOM, validator, renderer, and saver are ports.
-function page(storedPreference) {
+async function page(storedPreference) {
   const storage = new Map(storedPreference == null ? [] : [[WEBMCP_PREFERENCE_KEY, storedPreference]]);
   const writes = [];
   const preference = createWebMcpPreference(() => ({
@@ -108,9 +108,9 @@ function page(storedPreference) {
     moduleBody(read('kinds/current-diagram-update.js')),
     'setCloudClient({}); setCloudSession({user:{id:"owner"},access_token:"not-returned"});',
     'updateDiagramChars(); beginCloudDiagramView(liveDiagramId); completeCloudDiagramView(captureCloudDiagramView());',
-    moduleBody(read('main.js')),
   ].join('\n'), context);
-  const lifecycle = vm.runInContext('webMcpLifecycle', context);
+  context.bootChrome = async function () {};
+  const lifecycle = await vm.runInContext('(async function () {\n' + moduleBody(read('main.js')) + '\nreturn webMcpLifecycle;\n})()', context);
   return {
     context, editor, calls, registered, renders, schedules, saves, cleared, writes, lifecycle,
     preference(value) { return preference.set(value); },
@@ -124,7 +124,7 @@ function page(storedPreference) {
 function unavailable(result) { assert.equal(result.ok, false); assert.equal(result.code, 'NOT_AVAILABLE'); }
 
 {
-  const p = page('false');
+  const p = await page('false');
   assert.equal(p.calls.length, 0, 'synchronously restored off is considered before construction can register');
   await p.settled(); assert.equal(p.calls.length, 0);
   p.preference(true); await p.settled();
@@ -139,7 +139,7 @@ function unavailable(result) { assert.equal(result.ok, false); assert.equal(resu
 }
 
 {
-  const p = page(); await p.settled();
+  const p = await page(); await p.settled();
   assert.equal(p.registered.size, 2);
   const transitions = [
     { leave() { p.context.setCloudClient(null); }, return() { p.context.setCloudClient({}); } },
@@ -184,7 +184,7 @@ function unavailable(result) { assert.equal(result.ok, false); assert.equal(resu
 }
 
 {
-  const p = page(); await p.settled();
+  const p = await page(); await p.settled();
   const validating = deferred(); p.validator(() => validating.promise);
   const input = p.input(); const old = p.tool(UPDATE);
   const pending = old.execute(input);
@@ -198,7 +198,7 @@ function unavailable(result) { assert.equal(result.ok, false); assert.equal(resu
 }
 
 {
-  const p = page(); await p.settled();
+  const p = await page(); await p.settled();
   const rendering = deferred(); p.renderer(() => rendering.promise);
   const input = p.input(); const controller = new AbortController();
   const pending = p.tool(UPDATE).execute(input, { signal: controller.signal });

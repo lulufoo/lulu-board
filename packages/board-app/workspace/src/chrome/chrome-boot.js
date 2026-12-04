@@ -540,39 +540,38 @@ function restoreDrawerMode() {
     }
   } catch (_e) {}
 }
-await bootstrapDiagram();
-restoreDrawerMode();
-if (typeof diagramPersistMode !== "function" || diagramPersistMode() !== "hash") {
-  setInterval(() => { void loadDiagramPolled(); }, 1500);
-} else {
-  window.addEventListener("hashchange", function() {
-    // Never drop a navigation: flush the outgoing cloud board first, then load the new one.
-    var pending = Promise.resolve();
-    if (diagramDirty || diagramSaveTimer) {
-      clearTimeout(diagramSaveTimer);
-      setDiagramSaveTimer(null);
-      var outgoingId = "";
-      outgoingId = typeof liveDiagramId !== "undefined" ? String(liveDiagramId || "") : "";
-      if (diagramDirty && outgoingId && !cloudPlusDraftActive && typeof saveDiagramToCloud === "function" && !(typeof isShareGuest === "function" && isShareGuest())) {
-        pending = saveDiagramToCloud({ explicit: false }).catch(function() { return false; });
+async function bootChrome() {
+  await bootstrapDiagram();
+  restoreDrawerMode();
+  if (typeof diagramPersistMode !== "function" || diagramPersistMode() !== "hash") {
+    setInterval(() => { void loadDiagramPolled(); }, 1500);
+  } else {
+    window.addEventListener("hashchange", function() {
+      // Never drop a navigation: flush the outgoing cloud board first, then load the new one.
+      var pending = Promise.resolve();
+      if (diagramDirty || diagramSaveTimer) {
+        clearTimeout(diagramSaveTimer);
+        setDiagramSaveTimer(null);
+        var outgoingId = "";
+        outgoingId = typeof liveDiagramId !== "undefined" ? String(liveDiagramId || "") : "";
+        if (diagramDirty && outgoingId && !cloudPlusDraftActive && typeof saveDiagramToCloud === "function" && !(typeof isShareGuest === "function" && isShareGuest())) {
+          pending = saveDiagramToCloud({ explicit: false }).catch(function() { return false; });
+        }
+        setDiagramDirty(false);
       }
-      setDiagramDirty(false);
-    }
-    void pending.then(function() { return bootstrapDiagram(); }).then(function() {
-      if (typeof renderDiagram === "function" && diagramSourceEl && diagramSourceEl.value.trim()) {
-        renderDiagram({ fit: false, restoreView: true });
-      }
+      void pending.then(function() { return bootstrapDiagram(); }).then(function() {
+        if (typeof renderDiagram === "function" && diagramSourceEl && diagramSourceEl.value.trim()) {
+          renderDiagram({ fit: false, restoreView: true });
+        }
+      });
     });
-  });
+  }
+  if (typeof cloudRefreshGroups === "function") void cloudRefreshGroups();
 }
 
 function applyCreateKindPick(kind, commit) {
   if (typeof commit === "function") commit(kind);
 }
-
-(function bootGroups() {
-  if (typeof cloudRefreshGroups === "function") void cloudRefreshGroups();
-})();
 
 register("flashChrome", flashChrome);
 register("closeExportMenu", closeExportMenu);
@@ -597,6 +596,7 @@ register("setMode", setMode);
 register("restoreDrawerMode", restoreDrawerMode);
 register("applyCreateKindPick", applyCreateKindPick);
 export {
+  bootChrome,
   flashChrome,
   closeExportMenu,
   currentKindTheme,
